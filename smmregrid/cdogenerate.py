@@ -82,13 +82,62 @@ class CdoGenerate():
             raise ValueError('The remap normalization provided is not supported!')
 
     
+    def _sanitize_attrs(self, grid):
+        """
+        Return a shallow copy of an xarray object whose attributes can be written to netCDF.
+
+        Leftover encoding-like attributes (e.g. ``preferred_chunks`` dicts or boolean
+        ``fletcher32``/``shuffle`` flags from zarr stores) make ``to_netcdf`` fail.
+        Dicts are converted to strings and booleans to integers (logged as info);
+        any other unsupported value is dropped (logged as warning).
+        The input object is never modified.
+        """
+
+        def _is_valid(value):
+            if isinstance(value, (str, bytes, numpy.number)):
+                return True
+            if isinstance(value, numpy.ndarray):
+                return value.dtype.kind in "iufcSU" and value.ndim <= 1
+            if isinstance(value, (list, tuple)):
+                return all(isinstance(v, (str, int, float, numpy.number)) and not isinstance(v, bool)
+                           for v in value)
+            return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+        def _clean(attrs, name):
+            for key, value in list(attrs.items()):
+                if _is_valid(value):
+                    continue
+                if isinstance(value, dict):
+                    self.loggy.info("Attribute '%s' of '%s' is a dict, converting it to string "
+                                    "to allow netCDF writing", key, name)
+                    attrs[key] = str(value)
+                elif isinstance(value, (bool, numpy.bool_)):
+                    self.loggy.info("Attribute '%s' of '%s' is a boolean, converting it to integer "
+                                    "to allow netCDF writing", key, name)
+                    attrs[key] = int(value)
+                else:
+                    self.loggy.warning("Attribute '%s' of '%s' has type %s which cannot be written "
+                                       "to netCDF, dropping it", key, name, type(value).__name__)
+                    del attrs[key]
+
+        grid = grid.copy(deep=False)
+        _clean(grid.attrs, "global")
+        if isinstance(grid, xarray.DataArray):
+            _clean(grid.variable.attrs, grid.name)
+            variables = grid.coords.variables
+        else:
+            variables = grid.variables
+        for name, var in variables.items():
+            _clean(var.attrs, name)
+        return grid
+
     def _prepare_grid(self, grid, target=False):
         """Helper function to prepare grid (file or dataset)."""
 
         # if grid is a Dataset or DataArray, save it to a temporary file
         if isinstance(grid, (xarray.Dataset, xarray.DataArray)):
             grid_file = tempfile.NamedTemporaryFile(delete=False)
-            grid.to_netcdf(grid_file.name)
+            self._sanitize_attrs(grid).to_netcdf(grid_file.name)
             self.loggy.debug("Xarray source, temporary grid file created for areas/weights generation: %s", grid_file.name)
             return grid_file.name
 

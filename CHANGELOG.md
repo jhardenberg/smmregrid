@@ -5,6 +5,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 ## Unreleased
 
+- Sanitize xarray grid attributes before writing the temporary netCDF grid file: dicts are stringified, booleans converted to integers and unwritable attributes dropped (#96)
+
 ## [v0.1.3]
 
 - Improve grid kind and bounds detection via `GridInspector` (#48, #49)
